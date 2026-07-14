@@ -1,0 +1,61 @@
+/*###ICF### Section handled by ICF editor, don't touch! ****/
+/*-Editor annotation file-*/
+/* IcfEditorFile="$TOOLKIT_DIR$\config\ide\IcfEditor\cortex_v1_4.xml" */
+/*-Specials-*/
+define symbol ICFEDIT_intvec_start     = 0x08000000;
+define symbol ICFEDIT_intvec_RAM_start = 0x20000000;
+define symbol ICFEDIT_region_TaskStk_start = 0x10009410;
+define symbol ICFEDIT_region_TaskStk_end   = 0x1000FFFC;
+
+/*-Memory Regions-*/
+define symbol ICFEDIT_region_ROM_start    = 0x08000000;
+define symbol ICFEDIT_region_ROM_end      = 0x0807FFFF;
+define symbol ICFEDIT_region_RAM_start    = 0x20000000;
+define symbol ICFEDIT_region_RAM_end      = 0x2001FFFF;
+define symbol ICFEDIT_region_CCMRAM_start = 0x10000000;
+define symbol ICFEDIT_region_CCMRAM_end   = 0x1000FFFF;
+
+/*-Sizes-*/
+define symbol ICFEDIT_size_cstack  = 0x0400;
+define symbol ICFEDIT_size_heap    = 0x9000;
+define symbol ICFEDIT_size_flashbuf = 0x4000;
+/**** End of ICF editor section. ###ICF###*/
+
+define memory mem with size = 4G;
+
+define region ROM_region    = mem:[from ICFEDIT_region_ROM_start    to ICFEDIT_region_ROM_end];
+define region RAM_region    = mem:[from ICFEDIT_region_RAM_start    to ICFEDIT_region_RAM_end];
+define region CCMRAM_region = mem:[from ICFEDIT_region_CCMRAM_start to ICFEDIT_region_CCMRAM_end];
+define region TASKSTK_region = mem:[from ICFEDIT_region_TaskStk_start to ICFEDIT_region_TaskStk_end];
+
+define block CSTACK with alignment = 8, size = ICFEDIT_size_cstack { };
+define block HEAP   with alignment = 8, size = ICFEDIT_size_heap   { };
+
+define symbol CSTACK_START = ICFEDIT_region_CCMRAM_start;
+define symbol CSTACK_END   = CSTACK_START + ICFEDIT_size_cstack - 1;
+define symbol HEAP_START   = CSTACK_END + 1;
+define symbol HEAP_END     = HEAP_START + ICFEDIT_size_heap - 1;
+
+do not initialize { section .noinit };
+
+initialize by copy { readwrite };
+initialize by copy { section .textrw };
+initialize by copy { section .RamFunc };
+
+if (isdefinedsymbol(__USE_DLIB_PERTHREAD))
+{
+  initialize by copy with packing = none { section __DLIB_PERTHREAD };
+}
+
+place at address mem:CSTACK_START { block CSTACK };
+place at address mem:HEAP_START   { block HEAP };
+
+place at address mem:ICFEDIT_intvec_start { readonly section .intvec };
+place at address mem:ICFEDIT_intvec_RAM_start { readwrite section .intvecram };
+place at address mem:ICFEDIT_region_TaskStk_end { readwrite section .taskstkend };
+
+place in RAM_region { section .textrw };
+place in RAM_region { section .RamFunc };
+place in TASKSTK_region { readwrite section .taskstk };
+place in ROM_region { readonly };
+place in RAM_region { readwrite };

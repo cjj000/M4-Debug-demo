@@ -1,9 +1,28 @@
 #include "sys.h"
 #include "sysfunc.h"
 
+#if defined(__ICCARM__)
+#pragma data_alignment=8
+#pragma location=".taskstk"
+#endif
 OS_STK App_MAINTaskStk[APP_TASK_MAIN_STK_SIZE];
+
+#if defined(__ICCARM__)
+#pragma data_alignment=8
+#pragma location=".taskstk"
+#endif
 OS_STK App_RXTaskStk[APP_TASK_RX_STK_SIZE];
+
+#if defined(__ICCARM__)
+#pragma data_alignment=8
+#pragma location=".taskstk"
+#endif
 OS_STK App_TXTaskStk[APP_TASK_TX_STK_SIZE];
+
+#if defined(__ICCARM__)
+#pragma data_alignment=8
+#pragma location=".taskstk"
+#endif
 OS_STK App_DBGCTRLTaskStk[APP_TASK_DBGCTRL_STK_SIZE];
 
 /*******************************************************************************
