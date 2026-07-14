@@ -30,7 +30,6 @@ void sys_stm32_clock_init(uint32_t plln, uint32_t pllm, uint32_t pllp, uint32_t 
 void sys_qspi_enable_memmapmode(uint8_t ftype); /* QSPI进入内存映射模式 */
 
 void EnableGPIO_PeriphClock( uint16_t BitAddr );
-void FPB_Config(volatile uint32_t * COMP, uint8_t replace, uint32_t compaddr, uint8_t enable);
 
 /*---------------------------------------delay---------------------------------------------*/
 void delay_init(uint16_t sysclk);   /* 初始化延迟函数 */
@@ -40,6 +39,7 @@ void delay_us(uint32_t nus);        /* 延时nus */
 /*---------------------------------------led---------------------------------------------*/
 void led_init(void);        /* 初始化 */
 void LED_Blink(uint32_t frequency);
+void APP_TASK_MAIN_RamLedBlink(uint32_t frequency);
 
 /*---------------------------------------usart---------------------------------------------*/
 void usart_init(uint32_t sclk, uint32_t baudrate);  /* 串口初始化函数 */
@@ -62,6 +62,7 @@ INT8U PostTxText(const char *text);
 void PostDbgctrlEventText(const DBGCTRL_EVENT_MSG *evt_msg);
 void DisableDbgBreakpoint(void);
 void EnableDbgBreakpoint(uint32_t addr);
+void DbgBreakpointOnHit(DBGCTRL_STACK_FRAME *frame, uint32_t dfsr);
 void ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr);
 void DebugMon_HandlerC(DBGCTRL_STACK_FRAME *frame);
 

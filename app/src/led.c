@@ -68,3 +68,43 @@ void LED_Blink(uint32_t frequency)
 
     OSTimeDly((uint16_t)half_period_ms);
 }
+
+#if defined(__ICCARM__)
+#pragma location=".RamFunc"
+#endif
+/*******************************************************************************
+ * Name        : APP_TASK_MAIN_RamLedBlink
+ * Descript    : APP_TASK_MAIN RAM 闪灯测试函数
+ * Input       : frequency: 闪烁频率, 单位 Hz
+ * Output      : no
+ * Note        : IAR 下放入 .RamFunc 段, 行为与 LED_Blink 一致, 用于主 SRAM 断点测试。
+ *******************************************************************************/
+void APP_TASK_MAIN_RamLedBlink(uint32_t frequency)
+{
+    static uint8_t blink = 0u;
+    uint32_t half_period_ms;
+
+    if (frequency == 0u)
+    {
+        return;
+    }
+
+    half_period_ms = 500u / frequency;
+    if (half_period_ms == 0u)
+    {
+        half_period_ms = 1u;
+    }
+
+    if (blink == 0u)
+    {
+        LED_ON;
+        blink = 1u;
+    }
+    else
+    {
+        LED_OFF;
+        blink = 0u;
+    }
+
+    OSTimeDly((uint16_t)half_period_ms);
+}

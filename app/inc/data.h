@@ -3,6 +3,14 @@
 
 #include "sys.h"
 
+/*---------------------------------------Debug Ctrl---------------------------------------------*/
+
+/* DBGCTRL 相关消息队列和单步轨迹缓存尺寸。 */
+#define DBGCTRL_MSG_Q_SIZE            8
+#define DBGCTRL_CMD_Q_SIZE            4
+#define DBGCTRL_EVENT_Q_SIZE          8
+#define DBGCTRL_STEP_TRACE_SIZE       32
+
 typedef struct
 {
     INT16U len;

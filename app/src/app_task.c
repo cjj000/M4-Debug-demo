@@ -343,7 +343,7 @@ void FreeDbgctrlEvt(DBGCTRL_EVENT_MSG *msg)
  *******************************************************************************/
 void APP_TASK_MAIN(void)
 {
-    static const uint32_t blink_freq_tbl[] = {50u, 100u, 200u, 500u};
+    static const uint32_t blink_freq_tbl[] = {2u, 5u, 10u, 20u};
     uint32_t i;
 
     while (1)
@@ -353,10 +353,10 @@ void APP_TASK_MAIN(void)
             uint32_t toggle_count = blink_freq_tbl[i] * 4u;
             uint32_t j;
 
-            /* 每次 LED_Blink 持续半个周期, 2 秒内需要执行 4 * frequency 次翻转。 */
+            /* RAM 版本闪灯函数每次持续半个周期, 2 秒内需要执行 4 * frequency 次翻转。 */
             for (j = 0u; j < toggle_count; j++)
             {
-                LED_Blink(blink_freq_tbl[i]);
+                APP_TASK_MAIN_RamLedBlink(blink_freq_tbl[i]);
             }
         }
     }
@@ -598,7 +598,7 @@ void DebugMon_HandlerC(DBGCTRL_STACK_FRAME *frame)
     DBGCTRL_EVENT_TYPE evt_type;
     uint16_t step_left;
 
-    if ((DEMCR & DEMCR_MON_EN_Msk) == 0u)
+    if ((CoreDebug->DEMCR & CoreDebug_DEMCR_MON_EN_Msk) == 0u)
     {
         SCB->DFSR = dfsr;
         return;
@@ -619,12 +619,13 @@ void DebugMon_HandlerC(DBGCTRL_STACK_FRAME *frame)
 
     if (g_dbgctrl_session.state == DBGCTRL_RUN_ARMED)
     {
-        DisableDbgBreakpoint();
+        /* 软件 BKPT 断点命中后需要恢复原指令, 并修正异常栈中的 PC。 */
+        DbgBreakpointOnHit(frame, dfsr);
 
         if (g_dbgctrl_mode == DBGCTRL_MODE_SINGLE_STEP)
         {
             EnterDbgctrlStepGuard();
-            DEMCR |= DEMCR_MON_STEP_Msk;
+            CoreDebug->DEMCR |= CoreDebug_DEMCR_MON_STEP_Msk;
             g_dbgctrl_session.state = DBGCTRL_RUN_SINGLE_STEP;
             evt_type = DBGCTRL_EVT_BREAKPOINT;
             step_left = g_dbgctrl_session.step_left;
@@ -651,7 +652,7 @@ void DebugMon_HandlerC(DBGCTRL_STACK_FRAME *frame)
 
         if (g_dbgctrl_session.step_left == 0u)
         {
-            DEMCR &= ~DEMCR_MON_STEP_Msk;
+            CoreDebug->DEMCR &= ~CoreDebug_DEMCR_MON_STEP_Msk;
             ExitDbgctrlStepGuard();
             g_dbgctrl_session.state = DBGCTRL_RUN_STOPPED;
         }

@@ -76,38 +76,6 @@
 #define		BitsPerWord		( BitsPerByte * BytesPerWord )
 #define		BitsPerDWord	( BitsPerByte * BytesPerDWord )
    
-/*---------------------------------------Debug---------------------------------------------*/
-
-#define CoreDebug_BASE  (0xE000EDF0UL)
-#define DHCSR   (*(volatile uint32_t *)(CoreDebug_BASE + 0x00))
-#define DCRSR   (*(volatile uint32_t *)(CoreDebug_BASE + 0x04))
-#define DCRDR   (*(volatile uint32_t *)(CoreDebug_BASE + 0x08))
-#define DEMCR   (*(volatile uint32_t *)(CoreDebug_BASE + 0x0C))
-
-#define DHCSR_DBGKEY               (0xA05FUL << 16)
-#define DHCSR_C_DEBUGEN_Msk        (1UL << 0)
-#define DHCSR_C_STEP_Msk           (1UL << 2)
-
-#define DEMCR_MON_EN_Msk           (1UL << 16)
-#define DEMCR_MON_PEND_Msk         (1UL << 17)
-#define DEMCR_MON_STEP_Msk         (1UL << 18)
-   
-
-#define FPB_BASE   (0xE0002000UL)
-
-#define FP_CTRL    (*(volatile uint32_t *)(FPB_BASE + 0x00))
-#define FP_REMAP   (*(volatile uint32_t *)(FPB_BASE + 0x04))
-
-#define FP_CTRL_ENABLE_Msk          (1UL << 0)
-#define FP_CTRL_KEY_Msk             (1UL << 1)
-
-#define FP_COMP0   (*(volatile uint32_t *)(FPB_BASE + 0x08))
-#define FP_COMP1   (*(volatile uint32_t *)(FPB_BASE + 0x0C))
-#define FP_COMP2   (*(volatile uint32_t *)(FPB_BASE + 0x10))
-#define FP_COMP3   (*(volatile uint32_t *)(FPB_BASE + 0x14))
-#define FP_COMP4   (*(volatile uint32_t *)(FPB_BASE + 0x18))
-#define FP_COMP5   (*(volatile uint32_t *)(FPB_BASE + 0x1C))
-
 /*---------------------------------------LED---------------------------------------------*/
 
 #define		LED				( 2*BitsPerWord+0 )		/* PC0... */
@@ -149,10 +117,6 @@
 #define USART_RX_STA_DONE             0x8000
 #define USART_RX_STA_CR               0x4000
 #define USART_RX_STA_LEN_MASK         0x3FFF
-#define DBGCTRL_MSG_Q_SIZE            8
-#define DBGCTRL_CMD_Q_SIZE            4
-#define DBGCTRL_EVENT_Q_SIZE          8
-#define DBGCTRL_STEP_TRACE_SIZE       32
 
 #endif
 
