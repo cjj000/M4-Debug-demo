@@ -11,6 +11,11 @@
 /* BKPT 是 16 位 Thumb 指令, 0xBEAB 表示 BKPT #0xAB。 */
 #define DBGCTRL_BKPT_INSN              0xBEABu
 
+#define DBGCTRL_FLASH_START            0x08000000UL    /* 工程 ICF 中定义的片内 Flash 起始地址 */
+#define DBGCTRL_FLASH_END              0x0807FFFFUL    /* 工程 ICF 中定义的片内 Flash 结束地址 */
+#define DBGCTRL_CCMRAM_START           0x10000000UL    /* 工程 ICF 中定义的 CCMRAM 起始地址 */
+#define DBGCTRL_CCMRAM_END             0x1000FFFFUL    /* 工程 ICF 中定义的 CCMRAM 结束地址 */
+
 /* 软件断点会直接改写目标代码, 因此只允许对主 SRAM 中的可执行 RAM 代码打断点。 */
 #define DBGCTRL_SRAM_START             0x20000000UL
 #define DBGCTRL_SRAM_END               0x2001FFFFUL
@@ -107,6 +112,81 @@ static INT8U IsDbgctrlThumbInsnStartAddr(uint32_t addr)
 }
 
 /*******************************************************************************
+ * Name        : IsDbgctrlReadableCodeAddr
+ * Descript    : 调试输出用代码地址可读性判断函数
+ * Input       : addr: 待读取起始地址
+ *               bytes: 需要读取的字节数
+ * Output      : 1: 地址范围可读; 0: 地址范围不在已知代码/存储区内
+ * Note        : 只允许读取 Flash、主 SRAM 和 CCMRAM, 避免 PC 异常时误读外设地址。
+ *******************************************************************************/
+static INT8U IsDbgctrlReadableCodeAddr(uint32_t addr, uint32_t bytes)
+{
+    uint32_t end_addr;
+
+    if (bytes == 0u)
+    {
+        return 0u;
+    }
+
+    end_addr = addr + bytes - 1u;
+    if (end_addr < addr)
+    {
+        return 0u;
+    }
+
+    if (((addr >= DBGCTRL_FLASH_START) && (end_addr <= DBGCTRL_FLASH_END)) ||
+        ((addr >= DBGCTRL_CCMRAM_START) && (end_addr <= DBGCTRL_CCMRAM_END)) ||
+        ((addr >= DBGCTRL_SRAM_START) && (end_addr <= DBGCTRL_SRAM_END)))
+    {
+        return 1u;
+    }
+
+    return 0u;
+}
+
+/*******************************************************************************
+ * Name        : ReadDbgctrlPcInsn
+ * Descript    : PC 指向位置的 Thumb 指令读取函数
+ * Input       : pc: DebugMon 记录到的 PC 地址
+ *               first_hw: 第一个 16 位半字输出
+ *               second_hw: 第二个 16 位半字输出
+ * Output      : 0: 无法读取; 1: 16 位 Thumb 指令; 2: 32 位 Thumb 指令
+ * Note        : Thumb 函数地址可能带 bit0 状态位, 读取前需要清 bit0。
+ *******************************************************************************/
+static INT8U ReadDbgctrlPcInsn(uint32_t pc, uint16_t *first_hw, uint16_t *second_hw)
+{
+    uint32_t addr = pc & ~1UL;
+    uint16_t hw0;
+
+    if ((first_hw == (uint16_t *)0) || (second_hw == (uint16_t *)0))
+    {
+        return 0u;
+    }
+
+    if (IsDbgctrlReadableCodeAddr(addr, 2u) == 0u)
+    {
+        return 0u;
+    }
+
+    hw0 = *(volatile uint16_t *)addr;
+    *first_hw = hw0;
+    *second_hw = 0u;
+
+    if (IsThumb32FirstHalfword(hw0) == 0u)
+    {
+        return 1u;
+    }
+
+    if (IsDbgctrlReadableCodeAddr(addr + 2u, 2u) == 0u)
+    {
+        return 0u;
+    }
+
+    *second_hw = *(volatile uint16_t *)(addr + 2u);
+    return 2u;
+}
+
+/*******************************************************************************
  * Name        : DisableDbgBkptBreakpoint
  * Descript    : BKPT 软件断点关闭函数
  * Input       : no
@@ -172,21 +252,55 @@ static INT8U EnableDbgBkptBreakpoint(uint32_t addr)
 void PostDbgctrlEventText(const DBGCTRL_EVENT_MSG *evt_msg)
 {
     char txbuf[USART_REC_LEN];
+    uint16_t insn_hw0;
+    uint16_t insn_hw1;
+    INT8U insn_hw_count;
 
     if (evt_msg == (const DBGCTRL_EVENT_MSG *)0)
     {
         return;
     }
 
-    snprintf(txbuf,
-             sizeof(txbuf),
-             "DBG EVT type=%u pc=0x%08lX lr=0x%08lX xpsr=0x%08lX dfsr=0x%08lX left=%u\r\n",
-             (unsigned int)evt_msg->type,
-             (unsigned long)evt_msg->pc,
-             (unsigned long)evt_msg->lr,
-             (unsigned long)evt_msg->xpsr,
-             (unsigned long)evt_msg->dfsr,
-             (unsigned int)evt_msg->step_left);
+    insn_hw_count = ReadDbgctrlPcInsn(evt_msg->pc, &insn_hw0, &insn_hw1);
+    if (insn_hw_count == 2u)
+    {
+        snprintf(txbuf,
+                 sizeof(txbuf),
+                 "DBG EVT type=%u pc=0x%08lX insn=0x%04X_%04X lr=0x%08lX xpsr=0x%08lX dfsr=0x%08lX left=%u\r\n",
+                 (unsigned int)evt_msg->type,
+                 (unsigned long)evt_msg->pc,
+                 (unsigned int)insn_hw0,
+                 (unsigned int)insn_hw1,
+                 (unsigned long)evt_msg->lr,
+                 (unsigned long)evt_msg->xpsr,
+                 (unsigned long)evt_msg->dfsr,
+                 (unsigned int)evt_msg->step_left);
+    }
+    else if (insn_hw_count == 1u)
+    {
+        snprintf(txbuf,
+                 sizeof(txbuf),
+                 "DBG EVT type=%u pc=0x%08lX insn=0x%04X lr=0x%08lX xpsr=0x%08lX dfsr=0x%08lX left=%u\r\n",
+                 (unsigned int)evt_msg->type,
+                 (unsigned long)evt_msg->pc,
+                 (unsigned int)insn_hw0,
+                 (unsigned long)evt_msg->lr,
+                 (unsigned long)evt_msg->xpsr,
+                 (unsigned long)evt_msg->dfsr,
+                 (unsigned int)evt_msg->step_left);
+    }
+    else
+    {
+        snprintf(txbuf,
+                 sizeof(txbuf),
+                 "DBG EVT type=%u pc=0x%08lX insn=NA lr=0x%08lX xpsr=0x%08lX dfsr=0x%08lX left=%u\r\n",
+                 (unsigned int)evt_msg->type,
+                 (unsigned long)evt_msg->pc,
+                 (unsigned long)evt_msg->lr,
+                 (unsigned long)evt_msg->xpsr,
+                 (unsigned long)evt_msg->dfsr,
+                 (unsigned int)evt_msg->step_left);
+    }
     PostTxText(txbuf);
 }
 
