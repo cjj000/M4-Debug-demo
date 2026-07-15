@@ -56,6 +56,57 @@ static INT8U IsDbgctrlRamAddr(uint32_t addr)
 }
 
 /*******************************************************************************
+ * Name        : IsThumb32FirstHalfword
+ * Descript    : Thumb-2 32 位指令前半字判断函数
+ * Input       : hw: 待判断的 16 位半字
+ * Output      : 1: 该半字是 32 位 Thumb 指令前半字; 0: 不是 32 位 Thumb 指令前半字
+ * Note        : Thumb-2 32 位指令前半字的 bit[15:11] 为 11101、11110 或 11111。
+ *******************************************************************************/
+static INT8U IsThumb32FirstHalfword(uint16_t hw)
+{
+    return (((hw & 0xF800u) == 0xE800u) ||
+            ((hw & 0xF800u) == 0xF000u) ||
+            ((hw & 0xF800u) == 0xF800u)) ? 1u : 0u;
+}
+
+/*******************************************************************************
+ * Name        : IsDbgctrlThumbInsnStartAddr
+ * Descript    : Thumb 指令起始地址简单判断函数
+ * Input       : addr: 待判断的代码地址
+ * Output      : 1: 地址可作为 BKPT 覆盖位置; 0: 地址不适合作为 BKPT 覆盖位置
+ * Note        : 当前半字是 32 位 Thumb 前半字时允许写入; 当前不是前半字但前一个半字
+ *               是 32 位 Thumb 前半字时, 说明当前地址是 32 位指令后半字, 禁止写入。
+ *******************************************************************************/
+static INT8U IsDbgctrlThumbInsnStartAddr(uint32_t addr)
+{
+    uint32_t aligned_addr = addr & ~1UL;
+    uint16_t cur_hw;
+    uint16_t prev_hw;
+
+    if ((aligned_addr & 1u) != 0u)
+    {
+        return 0u;
+    }
+
+    cur_hw = *(volatile uint16_t *)aligned_addr;
+    if (IsThumb32FirstHalfword(cur_hw) != 0u)
+    {
+        return 1u;
+    }
+
+    if (aligned_addr > DBGCTRL_SRAM_START)
+    {
+        prev_hw = *(volatile uint16_t *)(aligned_addr - 2u);
+        if (IsThumb32FirstHalfword(prev_hw) != 0u)
+        {
+            return 0u;
+        }
+    }
+
+    return 1u;
+}
+
+/*******************************************************************************
  * Name        : DisableDbgBkptBreakpoint
  * Descript    : BKPT 软件断点关闭函数
  * Input       : no
@@ -83,13 +134,19 @@ static void DisableDbgBkptBreakpoint(void)
  * Name        : EnableDbgBkptBreakpoint
  * Descript    : BKPT 软件断点打开函数
  * Input       : addr: RAM 中的目标断点地址
- * Output      : no
- * Note        : 保存目标地址原始半字后写入 BKPT 指令; 地址必须是 Thumb 指令起始边界。
+ * Output      : 1: 断点已配置; 0: 断点配置失败
+ * Note        : 保存目标地址原始半字后写入 BKPT 指令; 若地址指向 32 位 Thumb 指令后半字,
+ *               则拒绝写入 BKPT, 避免破坏原始指令。
  *******************************************************************************/
-static void EnableDbgBkptBreakpoint(uint32_t addr)
+static INT8U EnableDbgBkptBreakpoint(uint32_t addr)
 {
     uint32_t aligned_addr = addr & ~1UL;
     volatile uint16_t *patch_addr = (volatile uint16_t *)aligned_addr;
+
+    if (IsDbgctrlThumbInsnStartAddr(aligned_addr) == 0u)
+    {
+        return 0u;
+    }
 
     /* 先保存原来的 16 位半字, 断点命中或取消时需要写回。 */
     g_dbgctrl_bkpt_bp_origin = *patch_addr;
@@ -97,10 +154,12 @@ static void EnableDbgBkptBreakpoint(uint32_t addr)
     g_dbgctrl_bkpt_bp_active = 1u;
     g_dbgctrl_bp_type = DBGCTRL_BP_BKPT;
 
-    /* 用 BKPT 覆盖目标指令起始半字; 调用方必须保证地址是有效指令边界。 */
+    /* 用 BKPT 覆盖目标指令起始半字; 上方已过滤 32 位 Thumb 指令后半字。 */
     *patch_addr = (uint16_t)DBGCTRL_BKPT_INSN;
     __DSB();
     __ISB();
+
+    return 1u;
 }
 
 /*******************************************************************************
@@ -313,10 +372,10 @@ static void FPB_Config(volatile uint32_t * COMP,uint8_t replace, uint32_t compad
  * Name        : EnableDbgBreakpoint
  * Descript    : 当前调试断点打开函数
  * Input       : addr: 断点地址
- * Output      : no
+ * Output      : 1: 断点已配置; 0: 断点配置失败
  * Note        : 主 SRAM 地址使用 BKPT 软件断点; 其他地址继续使用 FPB 硬件断点。
  *******************************************************************************/
-void EnableDbgBreakpoint(uint32_t addr)
+INT8U EnableDbgBreakpoint(uint32_t addr)
 {
     uint32_t aligned_addr = addr & ~1UL;
     uint8_t replace = (aligned_addr & 0x2U) ? 2u : 1u;
@@ -326,8 +385,7 @@ void EnableDbgBreakpoint(uint32_t addr)
     /* 主 SRAM 代码可直接改写为 BKPT; Flash 和 CCMRAM 等其他区域仍使用 FPB 硬件断点。 */
     if (IsDbgctrlRamAddr(aligned_addr) != 0u)
     {
-        EnableDbgBkptBreakpoint(aligned_addr);
-        return;
+        return EnableDbgBkptBreakpoint(aligned_addr);
     }
 
     /* 先开启 FPB 模块, 再配置 0 号比较器用于代码断点。 */
@@ -336,6 +394,8 @@ void EnableDbgBreakpoint(uint32_t addr)
     g_dbgctrl_bp_type = DBGCTRL_BP_FPB;
     __DSB();
     __ISB();
+
+    return (DBGCTRL_FP_COMP0 & 0x1u) ? 1u : 0u;
 }
 
 /*******************************************************************************
@@ -371,11 +431,13 @@ void DbgBreakpointOnHit(DBGCTRL_STACK_FRAME *frame, uint32_t dfsr)
  * Name        : ApplyDbgctrlMode
  * Descript    : 调试模式应用函数
  * Input       : mode: 目标调试模式
- * Output      : no
+ * Output      : 1: 模式已应用且断点已配置; 0: 模式未进入有效断点等待状态
  * Note        : 配置 DebugMonitor 路径相关寄存器, 为停止或单步调试模式做准备
  *******************************************************************************/
-void ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr)
+INT8U ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr)
 {
+    INT8U bp_armed = 1u;     /* 当前命令的断点是否已经真正写入 BKPT 或配置到 FPB */
+
     CoreDebug->DEMCR &= ~(CoreDebug_DEMCR_MON_PEND_Msk | CoreDebug_DEMCR_MON_STEP_Msk);
     DisableDbgBreakpoint();
 
@@ -389,11 +451,18 @@ void ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr)
     else
     {
         CoreDebug->DEMCR |= CoreDebug_DEMCR_MON_EN_Msk;
-        EnableDbgBreakpoint(break_addr);
+        bp_armed = EnableDbgBreakpoint(break_addr);
 
         if (mode == DBGCTRL_MODE_SINGLE_STEP)
         {
             /* 单步模式在断点命中前先不打开 MON_STEP, 命中后再开启。 */
         }
+
+        if (bp_armed == 0u)
+        {
+            CoreDebug->DEMCR &= ~CoreDebug_DEMCR_MON_EN_Msk;
+        }
     }
+
+    return bp_armed;
 }

@@ -61,9 +61,9 @@ INT8U ParseDbgctrlCmd(const INT8U *data, INT16U len, DBGCTRL_CMD_MSG *cmd);
 INT8U PostTxText(const char *text);
 void PostDbgctrlEventText(const DBGCTRL_EVENT_MSG *evt_msg);
 void DisableDbgBreakpoint(void);
-void EnableDbgBreakpoint(uint32_t addr);
+INT8U EnableDbgBreakpoint(uint32_t addr);
 void DbgBreakpointOnHit(DBGCTRL_STACK_FRAME *frame, uint32_t dfsr);
-void ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr);
+INT8U ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr);
 void DebugMon_HandlerC(DBGCTRL_STACK_FRAME *frame);
 
 #endif

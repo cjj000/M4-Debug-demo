@@ -495,6 +495,7 @@ void APP_TASK_DBGCTRL(void)
             {
                 DBGCTRL_CMD_MSG *msg = (DBGCTRL_CMD_MSG *)msgs_rdy[i];
                 char txbuf[USART_REC_LEN];
+                INT8U bp_armed;    /* 断点配置结果: 1 表示已打上, 0 表示未打上; 触发后才会产生 DBG EVT */
 
                 if (msg == (DBGCTRL_CMD_MSG *)0)
                 {
@@ -503,7 +504,7 @@ void APP_TASK_DBGCTRL(void)
 
                 /* 当前仅保存模式状态, 具体模式行为由会话状态机驱动。 */
                 g_dbgctrl_mode = msg->mode;
-                ApplyDbgctrlMode(g_dbgctrl_mode, msg->break_addr);
+                bp_armed = ApplyDbgctrlMode(g_dbgctrl_mode, msg->break_addr);
 
                 switch (g_dbgctrl_mode)
                 {
@@ -522,11 +523,15 @@ void APP_TASK_DBGCTRL(void)
                         (void)OSTaskResume(APP_TASK_MAIN_PRIO);
                         ExitDbgctrlStepGuard();
                         ResetDbgctrlStepTrace();
-                        g_dbgctrl_session.state = DBGCTRL_RUN_ARMED;
+                        g_dbgctrl_session.state = (bp_armed != 0u) ? DBGCTRL_RUN_ARMED : DBGCTRL_RUN_IDLE;
                         g_dbgctrl_session.break_addr = msg->break_addr;
                         g_dbgctrl_session.step_total = 0u;
                         g_dbgctrl_session.step_left = 0u;
-                        snprintf(txbuf, sizeof(txbuf), "Mode -> STOP @0x%08lX\r\n", (unsigned long)msg->break_addr);
+                        snprintf(txbuf,
+                                 sizeof(txbuf),
+                                 "Mode -> STOP @0x%08lX, bp=%s\r\n",
+                                 (unsigned long)msg->break_addr,
+                                 (bp_armed != 0u) ? "ARMED" : "FAILED");
                         PostTxText(txbuf);
                         break;
 
@@ -534,15 +539,16 @@ void APP_TASK_DBGCTRL(void)
                         (void)OSTaskResume(APP_TASK_MAIN_PRIO);
                         ExitDbgctrlStepGuard();
                         ResetDbgctrlStepTrace();
-                        g_dbgctrl_session.state = DBGCTRL_RUN_ARMED;
+                        g_dbgctrl_session.state = (bp_armed != 0u) ? DBGCTRL_RUN_ARMED : DBGCTRL_RUN_IDLE;
                         g_dbgctrl_session.break_addr = msg->break_addr;
                         g_dbgctrl_session.step_total = msg->step_count;
                         g_dbgctrl_session.step_left = msg->step_count;
                         snprintf(txbuf,
                                  sizeof(txbuf),
-                                 "Mode -> SINGLE_STEP @0x%08lX, count=%u\r\n",
+                                 "Mode -> SINGLE_STEP @0x%08lX, count=%u, bp=%s\r\n",
                                  (unsigned long)msg->break_addr,
-                                 (unsigned int)msg->step_count);
+                                 (unsigned int)msg->step_count,
+                                 (bp_armed != 0u) ? "ARMED" : "FAILED");
                         PostTxText(txbuf);
                         break;
 
