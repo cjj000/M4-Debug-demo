@@ -23,9 +23,15 @@
 /* FPB 硬件断点只在本文件内部配置, 不对其他模块暴露寄存器细节。 */
 #define DBGCTRL_FPB_BASE               (0xE0002000UL)
 #define DBGCTRL_FP_CTRL                (*(volatile uint32_t *)(DBGCTRL_FPB_BASE + 0x00))
-#define DBGCTRL_FP_COMP0               (*(volatile uint32_t *)(DBGCTRL_FPB_BASE + 0x08))
+#define DBGCTRL_FP_COMP_BASE           (DBGCTRL_FPB_BASE + 0x08UL)
+#define DBGCTRL_FP_COMP_STRIDE         0x04UL
 #define DBGCTRL_FP_CTRL_ENABLE_Msk     (1UL << 0)
 #define DBGCTRL_FP_CTRL_KEY_Msk        (1UL << 1)
+#define DBGCTRL_FP_CTRL_NUM_CODE1_Pos  4u
+#define DBGCTRL_FP_CTRL_NUM_CODE1_Msk  (0xFUL << DBGCTRL_FP_CTRL_NUM_CODE1_Pos)
+#define DBGCTRL_FP_CTRL_NUM_CODE2_Pos  12u
+#define DBGCTRL_FP_CTRL_NUM_CODE2_Msk  (0x7UL << DBGCTRL_FP_CTRL_NUM_CODE2_Pos)
+#define DBGCTRL_FPB_COMP_INVALID       0xFFu
 
 typedef enum
 {
@@ -35,9 +41,49 @@ typedef enum
 } DBGCTRL_BP_TYPE;
 
 static volatile DBGCTRL_BP_TYPE g_dbgctrl_bp_type = DBGCTRL_BP_NONE; /* 记录当前断点实现方式 */
+static volatile uint8_t g_dbgctrl_fpb_comp = DBGCTRL_FPB_COMP_INVALID; /* 当前 FPB 断点使用的代码比较器编号 */
 static volatile uint32_t g_dbgctrl_bkpt_bp_addr = 0u;                /* 被 BKPT 覆盖的 RAM 指令地址 */
 static volatile uint16_t g_dbgctrl_bkpt_bp_origin = 0u;              /* BKPT 覆盖前的原始 16 位半字 */
 static volatile uint8_t g_dbgctrl_bkpt_bp_active = 0u;               /* BKPT 断点是否已经写入目标地址 */
+
+/*******************************************************************************
+ * Name        : GetDbgctrlFpbCodeComparatorCount
+ * Descript    : FPB 代码比较器数量读取函数
+ * Input       : no
+ * Output      : 当前内核实现的 FPB 代码比较器数量
+ * Note        : NUM_CODE1 保存低 4 位, NUM_CODE2 保存扩展的高 3 位。
+ *******************************************************************************/
+static uint8_t GetDbgctrlFpbCodeComparatorCount(void)
+{
+    uint32_t ctrl = DBGCTRL_FP_CTRL;
+    uint8_t count_low;
+    uint8_t count_high;
+
+    count_low = (uint8_t)((ctrl & DBGCTRL_FP_CTRL_NUM_CODE1_Msk) >>
+                          DBGCTRL_FP_CTRL_NUM_CODE1_Pos);
+    count_high = (uint8_t)((ctrl & DBGCTRL_FP_CTRL_NUM_CODE2_Msk) >>
+                           DBGCTRL_FP_CTRL_NUM_CODE2_Pos);
+
+    return (uint8_t)(count_low | (uint8_t)(count_high << 4u));
+}
+
+/*******************************************************************************
+ * Name        : GetDbgctrlFpbComparatorReg
+ * Descript    : FPB 代码比较器寄存器地址获取函数
+ * Input       : comp: FPB 代码比较器编号
+ * Output      : 比较器寄存器地址; 0 表示编号无效
+ * Note        : 根据 FP_CTRL.NUM_CODE 校验编号, 防止访问未实现的比较器。
+ *******************************************************************************/
+static volatile uint32_t *GetDbgctrlFpbComparatorReg(uint8_t comp)
+{
+    if (comp >= GetDbgctrlFpbCodeComparatorCount())
+    {
+        return (volatile uint32_t *)0;
+    }
+
+    return (volatile uint32_t *)(DBGCTRL_FP_COMP_BASE +
+                                 ((uint32_t)comp * DBGCTRL_FP_COMP_STRIDE));
+}
 
 /*******************************************************************************
  * Name        : IsDbgctrlRamAddr
@@ -262,6 +308,49 @@ void PostDbgctrlEventText(const DBGCTRL_EVENT_MSG *evt_msg)
     }
 
     insn_hw_count = ReadDbgctrlPcInsn(evt_msg->pc, &insn_hw0, &insn_hw1);
+    if (evt_msg->type == DBGCTRL_EVT_DWT)
+    {
+        if (insn_hw_count == 2u)
+        {
+            snprintf(txbuf,
+                     sizeof(txbuf),
+                     "DWT EVT pc=0x%08lX insn=0x%04X_%04X matched=0x%02X lr=0x%08lX xpsr=0x%08lX dfsr=0x%08lX\r\n",
+                     (unsigned long)evt_msg->pc,
+                     (unsigned int)insn_hw0,
+                     (unsigned int)insn_hw1,
+                     (unsigned int)evt_msg->dwt_matched,
+                     (unsigned long)evt_msg->lr,
+                     (unsigned long)evt_msg->xpsr,
+                     (unsigned long)evt_msg->dfsr);
+        }
+        else if (insn_hw_count == 1u)
+        {
+            snprintf(txbuf,
+                     sizeof(txbuf),
+                     "DWT EVT pc=0x%08lX insn=0x%04X matched=0x%02X lr=0x%08lX xpsr=0x%08lX dfsr=0x%08lX\r\n",
+                     (unsigned long)evt_msg->pc,
+                     (unsigned int)insn_hw0,
+                     (unsigned int)evt_msg->dwt_matched,
+                     (unsigned long)evt_msg->lr,
+                     (unsigned long)evt_msg->xpsr,
+                     (unsigned long)evt_msg->dfsr);
+        }
+        else
+        {
+            snprintf(txbuf,
+                     sizeof(txbuf),
+                     "DWT EVT pc=0x%08lX insn=NA matched=0x%02X lr=0x%08lX xpsr=0x%08lX dfsr=0x%08lX\r\n",
+                     (unsigned long)evt_msg->pc,
+                     (unsigned int)evt_msg->dwt_matched,
+                     (unsigned long)evt_msg->lr,
+                     (unsigned long)evt_msg->xpsr,
+                     (unsigned long)evt_msg->dfsr);
+        }
+
+        PostTxText(txbuf);
+        return;
+    }
+
     if (insn_hw_count == 2u)
     {
         snprintf(txbuf,
@@ -348,104 +437,6 @@ INT8U PostTxText(const char *text)
 }
 
 /*******************************************************************************
- * Name        : IsAsciiTextEqual
- * Descript    : ASCII 文本比较函数
- * Input       : data: 待比较文本指针
- *               len: 文本长度
- *               text: 目标字符串
- * Output      : 1: 相等; 0: 不相等
- * Note        : 忽略大小写比较接收到的数据与目标字符串是否一致
- *******************************************************************************/
-static INT8U IsAsciiTextEqual(const INT8U *data, INT16U len, const char *text)
-{
-    INT16U i;
-
-    if (len != (INT16U)strlen(text))
-    {
-        return 0u;
-    }
-
-    for (i = 0u; i < len; i++)
-    {
-        char lhs = (char)data[i];
-        char rhs = text[i];
-
-        if ((lhs >= 'A') && (lhs <= 'Z'))
-        {
-            lhs = (char)(lhs - 'A' + 'a');
-        }
-
-        if ((rhs >= 'A') && (rhs <= 'Z'))
-        {
-            rhs = (char)(rhs - 'A' + 'a');
-        }
-
-        if (lhs != rhs)
-        {
-            return 0u;
-        }
-    }
-
-    return 1u;
-}
-
-/*******************************************************************************
- * Name        : ParseDbgctrlCmd
- * Descript    : 调试模式解析函数
- * Input       : data: 串口接收数据指针
- *               len: 接收数据长度
- *               cmd: 解析结果输出指针
- * Output      : 1: 解析成功; 0: 解析失败
- * Note        : 将串口接收的一帧数据解析为 DBGCTRL 模式命令
- *******************************************************************************/
-INT8U ParseDbgctrlCmd(const INT8U *data, INT16U len, DBGCTRL_CMD_MSG *cmd)
-{
-    char frame[USART_REC_LEN + 1];
-    unsigned long addr;
-    unsigned long steps;
-
-    if ((cmd == (DBGCTRL_CMD_MSG *)0) || (len > USART_REC_LEN))
-    {
-        return 0u;
-    }
-
-    memcpy(frame, data, len);
-    frame[len] = '\0';
-
-    if ((strcmp(frame, "0") == 0) || IsAsciiTextEqual((const INT8U *)frame, len, "normal"))
-    {
-        cmd->mode = DBGCTRL_MODE_NORMAL;
-        cmd->break_addr = 0u;
-        cmd->step_count = 0u;
-        return 1u;
-    }
-
-    if ((sscanf(frame, "1 %lx", &addr) == 1) || (sscanf(frame, "stop %lx", &addr) == 1))
-    {
-        cmd->mode = DBGCTRL_MODE_STOP;
-        cmd->break_addr = (uint32_t)addr;
-        cmd->step_count = 0u;
-        return 1u;
-    }
-
-    if ((sscanf(frame, "2 %lx %lu", &addr, &steps) == 2) ||
-        (sscanf(frame, "step %lx %lu", &addr, &steps) == 2))
-    {
-        if (steps == 0u)
-        {
-            return 0u;
-        }
-
-        cmd->mode = DBGCTRL_MODE_SINGLE_STEP;
-        cmd->break_addr = (uint32_t)addr;
-        cmd->step_count = (uint16_t)steps;
-        return 1u;
-    }
-
-    return 0u;
-}
-
-/*******************************************************************************
  * Name        : DisableDbgBreakpoint
  * Descript    : 当前调试断点关闭函数
  * Input       : no
@@ -454,12 +445,22 @@ INT8U ParseDbgctrlCmd(const INT8U *data, INT16U len, DBGCTRL_CMD_MSG *cmd)
  *******************************************************************************/
 void DisableDbgBreakpoint(void)
 {
+    volatile uint32_t *comp_reg;
+
     if (g_dbgctrl_bp_type == DBGCTRL_BP_BKPT)
     {
         DisableDbgBkptBreakpoint();
     }
+    else if (g_dbgctrl_bp_type == DBGCTRL_BP_FPB)
+    {
+        comp_reg = GetDbgctrlFpbComparatorReg(g_dbgctrl_fpb_comp);
+        if (comp_reg != (volatile uint32_t *)0)
+        {
+            *comp_reg = 0u;
+        }
+    }
 
-    DBGCTRL_FP_COMP0 = 0u;
+    g_dbgctrl_fpb_comp = DBGCTRL_FPB_COMP_INVALID;
     g_dbgctrl_bp_type = DBGCTRL_BP_NONE;
     __DSB();
     __ISB();
@@ -468,48 +469,66 @@ void DisableDbgBreakpoint(void)
 /*******************************************************************************
  * Name        : FPB_Config
  * Descript    : FPB 比较器配置函数
- * Input       : COMP: 比较器寄存器地址
+ * Input       : comp_reg: 比较器寄存器地址
  *               replace: 替换类型
  *               compaddr: 断点地址
  *               enable: 使能位
  * Output      : no
  * Note        : 按给定替换类型和地址配置 Flash Patch and Breakpoint 比较器
  *******************************************************************************/
-static void FPB_Config(volatile uint32_t * COMP,uint8_t replace, uint32_t compaddr, uint8_t enable)
+static void FPB_Config(volatile uint32_t *comp_reg,
+                       uint8_t replace,
+                       uint32_t compaddr,
+                       uint8_t enable)
 {
-    *COMP = ((uint32_t)(replace & 0x03u) << 30) |   /* REPLACE 字段 */
-            (compaddr & 0x1FFFFFFCu) |              /* 比较地址, 低 2 位清零 */
-            (uint32_t)(enable & 0x01u);             /* 使能位 */
+    *comp_reg = ((uint32_t)(replace & 0x03u) << 30) |   /* REPLACE 字段 */
+                (compaddr & 0x1FFFFFFCu) |              /* 比较地址, 低 2 位清零 */
+                (uint32_t)(enable & 0x01u);             /* 使能位 */
 }
 
 /*******************************************************************************
  * Name        : EnableDbgBreakpoint
  * Descript    : 当前调试断点打开函数
- * Input       : addr: 断点地址
+ * Input       : fpb_comp: FPB 代码比较器编号
+ *               addr: 断点地址
  * Output      : 1: 断点已配置; 0: 断点配置失败
- * Note        : 主 SRAM 地址使用 BKPT 软件断点; 其他地址继续使用 FPB 硬件断点。
+ * Note        : 主 SRAM 地址使用 BKPT 软件断点; 其他地址使用指定的 FPB 代码比较器。
  *******************************************************************************/
-INT8U EnableDbgBreakpoint(uint32_t addr)
+INT8U EnableDbgBreakpoint(uint8_t fpb_comp, uint32_t addr)
 {
     uint32_t aligned_addr = addr & ~1UL;
     uint8_t replace = (aligned_addr & 0x2U) ? 2u : 1u;
+    volatile uint32_t *comp_reg;
 
     DisableDbgBreakpoint();
 
-    /* 主 SRAM 代码可直接改写为 BKPT; Flash 和 CCMRAM 等其他区域仍使用 FPB 硬件断点。 */
+    /* 主 SRAM 代码直接改写为 BKPT, 此时不会占用命令中选择的 FPB 比较器。 */
     if (IsDbgctrlRamAddr(aligned_addr) != 0u)
     {
         return EnableDbgBkptBreakpoint(aligned_addr);
     }
 
-    /* 先开启 FPB 模块, 再配置 0 号比较器用于代码断点。 */
+    comp_reg = GetDbgctrlFpbComparatorReg(fpb_comp);
+    if (comp_reg == (volatile uint32_t *)0)
+    {
+        return 0u;
+    }
+
+    /* 先开启 FPB 模块, 再配置命令指定的代码比较器。 */
     DBGCTRL_FP_CTRL = DBGCTRL_FP_CTRL_KEY_Msk | DBGCTRL_FP_CTRL_ENABLE_Msk;
-    FPB_Config(&DBGCTRL_FP_COMP0, replace, aligned_addr, 1u);
-    g_dbgctrl_bp_type = DBGCTRL_BP_FPB;
+    FPB_Config(comp_reg, replace, aligned_addr, 1u);
     __DSB();
     __ISB();
 
-    return (DBGCTRL_FP_COMP0 & 0x1u) ? 1u : 0u;
+    if ((*comp_reg & 0x1u) == 0u)
+    {
+        *comp_reg = 0u;
+        return 0u;
+    }
+
+    g_dbgctrl_fpb_comp = fpb_comp;
+    g_dbgctrl_bp_type = DBGCTRL_BP_FPB;
+    return 1u;
 }
 
 /*******************************************************************************
@@ -545,10 +564,12 @@ void DbgBreakpointOnHit(DBGCTRL_STACK_FRAME *frame, uint32_t dfsr)
  * Name        : ApplyDbgctrlMode
  * Descript    : 调试模式应用函数
  * Input       : mode: 目标调试模式
+ *               fpb_comp: FPB 代码比较器编号
+ *               break_addr: 断点地址
  * Output      : 1: 模式已应用且断点已配置; 0: 模式未进入有效断点等待状态
  * Note        : 配置 DebugMonitor 路径相关寄存器, 为停止或单步调试模式做准备
  *******************************************************************************/
-INT8U ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr)
+INT8U ApplyDbgctrlMode(DBGCTRL_MODE mode, uint8_t fpb_comp, uint32_t break_addr)
 {
     INT8U bp_armed = 1u;     /* 当前命令的断点是否已经真正写入 BKPT 或配置到 FPB */
 
@@ -565,7 +586,7 @@ INT8U ApplyDbgctrlMode(DBGCTRL_MODE mode, uint32_t break_addr)
     else
     {
         CoreDebug->DEMCR |= CoreDebug_DEMCR_MON_EN_Msk;
-        bp_armed = EnableDbgBreakpoint(break_addr);
+        bp_armed = EnableDbgBreakpoint(fpb_comp, break_addr);
 
         if (mode == DBGCTRL_MODE_SINGLE_STEP)
         {

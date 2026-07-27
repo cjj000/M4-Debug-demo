@@ -1,2 +1,5 @@
 *.out
 *.s
+*.json
+debug.log
+.codex-diagnostics/
